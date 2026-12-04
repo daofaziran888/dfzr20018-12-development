@@ -31,6 +31,9 @@ _DEPENDENCY_CHAIN: dict[str, list[str]] = {
     "price_trend": [],
     "certification": [],
     "seed_source": [],
+    "trace_inspection": ["purchase", "warehouse", "quality_test"],
+    "trace_replacement": ["trace_inspection", "warehouse"],
+    "pickup_application": ["trace_inspection", "purchase", "warehouse"],
 }
 
 

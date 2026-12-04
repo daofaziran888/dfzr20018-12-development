@@ -96,8 +96,46 @@ export async function traceEntryChain(
 
 /** 全链路完整性校验：检查所有三条业务链路的跨模块引用是否都有效 */
 export async function checkChains(): Promise<{
-  [variety: string]: { entries: number; errors: string[]; status: string }
-  _summary: { total_chains: number; total_errors: number; all_valid: boolean }
+  [variety: string]:
+    | { entries: number; errors: string[]; status: string }
+    | { total_chains: number; total_errors: number; all_valid: boolean }
 }> {
   return await fetchJson('/api/chains/check')
+}
+
+/** 受控查阅查验单：按角色裁剪后的投影 */
+export async function viewInspection(
+  inspectionNo: string,
+  params: { role?: string; actor?: string; order?: string; batch?: string; code?: string } = {},
+): Promise<{ scope: string; data: Record<string, unknown> }> {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value) query.set(key, value)
+  })
+  const suffix = query.toString()
+  return await fetchJson(`/api/trace-inspection/${inspectionNo}/view${suffix ? '?' + suffix : ''}`)
+}
+
+/** 提货核验：仍可凭原查验办理，还是已进入重新签验 */
+export async function checkPickup(
+  inspectionNo: string,
+  order?: string,
+  batch?: string,
+): Promise<{
+  decision: string
+  code: string
+  reason: string
+  reasons: string[]
+  evidence?: Record<string, unknown>
+}> {
+  const query = new URLSearchParams()
+  if (order) query.set('order', order)
+  if (batch) query.set('batch', batch)
+  const suffix = query.toString()
+  return await fetchJson(`/api/trace-inspection/${inspectionNo}/pickup-check${suffix ? '?' + suffix : ''}`)
+}
+
+/** 匿名扫码：只返回对外产地与品种 */
+export async function scanTraceCode(code: string): Promise<Record<string, unknown>> {
+  return await fetchJson(`/api/trace-inspection/scan/${code}`)
 }

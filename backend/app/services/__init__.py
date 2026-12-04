@@ -20,6 +20,9 @@ from app.services.shipment import ShipmentService
 from app.services.return_order import ReturnOrderService
 from app.services.price_trend import PriceTrendService
 from app.services.annual_output import AnnualOutputService
+from app.services.trace_inspection import TraceInspectionService
+from app.services.trace_replacement import TraceReplacementService
+from app.services.pickup_application import PickupApplicationService
 
 SERVICES: dict[str, BaseModuleService] = {
     "seed_source": SeedSourceService(),
@@ -40,6 +43,9 @@ SERVICES: dict[str, BaseModuleService] = {
     "return_order": ReturnOrderService(),
     "price_trend": PriceTrendService(),
     "annual_output": AnnualOutputService(),
+    "trace_inspection": TraceInspectionService(),
+    "trace_replacement": TraceReplacementService(),
+    "pickup_application": PickupApplicationService(),
 }
 
 

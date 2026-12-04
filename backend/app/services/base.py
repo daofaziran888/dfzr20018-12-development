@@ -9,6 +9,14 @@ from typing import Any
 from app.store import store
 
 
+class _ActionRejected(Exception):
+    """Carried inside the store transaction so a rejected action rolls back."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
 class BaseModuleService:
     MODULE = ""
     ENTITY = ""
@@ -19,6 +27,9 @@ class BaseModuleService:
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
     CROSS_REF_FIELDS: list[str] = []  # Fields whose values should be validated as cross-refs
+    EXTRA_FIELDS: list[str] = []  # Non-list fields to persist alongside LIST_FIELDS
+    TRANSACTION_MODULES: list[str] = []  # Extra modules written by _after_action in the same txn
+    SKIP_CASCADE = False  # Some domains are issued before upstream records are confirmed
 
     def list_entries(
         self,
@@ -49,8 +60,14 @@ class BaseModuleService:
         return store.find(self.MODULE, entry_id)
 
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-        with store.edit(self.MODULE):
-            return self._create_entry(values)
+        try:
+            with store.edit(self.MODULE):
+                entry, errors = self._create_entry(values)
+                if errors:
+                    raise _ActionRejected("；".join(errors))
+                return entry, []
+        except _ActionRejected as rejected:
+            return None, [rejected.message]
 
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
@@ -58,7 +75,7 @@ class BaseModuleService:
             if not str(values.get(field) or "").strip()
         ]
         if missing:
-            return None, missing
+            return None, [f"缺少必填字段：{'、'.join(missing)}"]
 
         # Cross-module reference validation (existence check)
         ref_errors = store.validate_cross_ref(self.MODULE, values)
@@ -71,10 +88,11 @@ class BaseModuleService:
             return None, biz_errors
 
         # Cascade integrity check (upstream status validation)
-        from app.chain import validate_cascade
-        cascade_errors = validate_cascade(self.MODULE, values)
-        if cascade_errors:
-            return None, [f"上游依赖校验失败: {'; '.join(cascade_errors)}"]
+        if not self.SKIP_CASCADE:
+            from app.chain import validate_cascade
+            cascade_errors = validate_cascade(self.MODULE, values)
+            if cascade_errors:
+                return None, [f"上游依赖校验失败: {'; '.join(cascade_errors)}"]
 
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
@@ -82,6 +100,10 @@ class BaseModuleService:
         # Save cross-reference fields that are not in LIST_FIELDS
         for field, target_module in store.get_cross_ref_targets(self.MODULE).items():
             if field not in entry and field in values:
+                entry[field] = values[field]
+        # Save domain-specific extra fields (e.g. inspection access fields)
+        for field in self.EXTRA_FIELDS:
+            if field in values and field not in entry:
                 entry[field] = values[field]
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
@@ -94,8 +116,16 @@ class BaseModuleService:
         return []
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+        modules = [self.MODULE, *self.TRANSACTION_MODULES]
+        try:
+            with store.edit_many(*modules):
+                entry, message = self._run_action(entry_id, action)
+                if entry is None:
+                    # A rejected action must not leave half-written side effects behind.
+                    raise _ActionRejected(message)
+                return entry, message
+        except _ActionRejected as rejected:
+            return None, rejected.message
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
@@ -121,10 +151,18 @@ class BaseModuleService:
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
+        # Hook for side effects that must commit with this transition atomically.
+        side_effect = self._after_action(entry, action)
+        if side_effect:
+            return None, side_effect
         return entry, f"{self.ENTITY}已{action}"
 
     def _validate_action(self, entry: dict[str, Any], action: str) -> str | None:
         """Hook for validating action transitions. Override in subclasses."""
+        return None
+
+    def _after_action(self, entry: dict[str, Any], action: str) -> str | None:
+        """Hook for same-transaction side effects. Return an error message to abort."""
         return None
 
     def domain_snapshot(self) -> dict[str, Any]:

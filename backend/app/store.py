@@ -29,6 +29,21 @@ _CROSS_REFS: dict[str, dict[str, str]] = {
     "shipment": {"关联订单": "purchase", "关联仓储批次": "warehouse"},
     "return_order": {"关联发运单": "shipment", "关联订单": "purchase"},
     "annual_output": {"关联采收批次": "harvest", "关联地块": "plot"},
+    # 采购溯源查验域：查验单按订单+批次限定受控查阅范围；
+    # 换码核证与提货申请都回指同一张查验单。
+    "trace_inspection": {
+        "关联订单": "purchase",
+        "关联批次": "warehouse",
+        "关联检测报告": "quality_test",
+    },
+    "trace_replacement": {
+        "关联查验单": "trace_inspection",
+        "关联批次": "warehouse",
+    },
+    "pickup_application": {
+        "关联查验单": "trace_inspection",
+        "关联订单": "purchase",
+    },
 }
 
 
@@ -54,16 +69,31 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """Edit a single module; kept for the existing service skeleton."""
+        with self.edit_many(module):
+            yield
+
+    @contextmanager
+    def edit_many(self, *modules):
+        """Edit one or more modules in a single write transaction.
+
+        A business transition that consumes a record from another module (for
+        example a purchase order consuming its trace-inspection certificate)
+        must commit both snapshots together, otherwise one half of the
+        transition could be lost if the second write fails.
+        """
+        modules = list(dict.fromkeys(modules))
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {name: self.read(db, name) for name in modules}
+            token = self.active.set((db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for name in modules:
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(records[name], ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -80,8 +110,8 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            return records[module] if module in records else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

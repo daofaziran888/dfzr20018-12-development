@@ -251,3 +251,37 @@ h2 {
     max-height: 90dvh;
   }
 }
+
+/* 受控查验 */
+.inspection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.inspection-grid .stat-value.small {
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.pickup-block {
+  margin-top: 18px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.pickup-block h3 {
+  margin: 0 0 4px;
+}
+.pickup-result {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #eef4ea;
+  border-left: 4px solid #4c7a4c;
+}
+.pickup-result[data-decision='已转重新签验'] {
+  background: #fbeeea;
+  border-left-color: #b5472f;
+}
